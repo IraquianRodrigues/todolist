@@ -1,103 +1,195 @@
-import Image from "next/image";
+import { prisma } from '@/lib/prisma';
+import { createTask } from './actions/taskActions';
+import { getCurrentUser, logout } from '@/lib/auth';
+import { redirect } from 'next/navigation';
+import TaskItem from '@/components/TaskItem';
+import { StatusFilters } from '@/components/StatusFilters';
+import { TaskSection } from '@/components/TaskSection';
 
-export default function Home() {
+// Indica ao Next que esta página deve ser sempre gerada dinamicamente
+// evitando cache para facilitar a demonstração com mutações constantes.
+export const dynamic = 'force-dynamic'; // força atualização simples (demo)
+
+// Tipagem simplificada dos searchParams recebidos via rota App Router.
+interface PageProps {
+  searchParams?: { [k: string]: string | string[] | undefined };
+}
+
+// -------------------- Helpers --------------------
+/**
+ * Normaliza o valor de status vindo da querystring para um dos
+ * três valores reconhecidos: all | pending | done.
+ * Aceita algumas variantes para "done" em português/inglês.
+ */
+function normalizeStatus(raw: unknown): 'all' | 'pending' | 'done' {
+  if (typeof raw !== 'string') return 'all';
+  const val = raw.toLowerCase();
+  if (val === 'pending') return 'pending';
+  if (['done', 'concluidas', 'concluídas', 'completed'].includes(val)) return 'done';
+  return 'all';
+}
+
+/**
+ * Extrai o primeiro nome se existir; caso contrário usa a parte
+ * anterior ao @ do e-mail como fallback amigável.
+ */
+function getDisplayName(user: { name: string | null; email: string }) {
+  if (user.name && user.name.trim()) return user.name.split(' ')[0];
+  return user.email.split('@')[0];
+}
+
+// -------------------- Page --------------------
+/**
+ * Página principal da aplicação (SSR / Server Component).
+ * Responsabilidades:
+ *  - Garantir que o usuário esteja autenticado (senão redireciona).
+ *  - Buscar tarefas do usuário no banco (ordenadas por criação).
+ *  - Calcular listas derivadas (pendentes, concluídas, filtrada).
+ *  - Renderizar formulário de criação + filtros + seções de tarefas.
+ */
+export default async function Home({ searchParams }: PageProps) {
+  const user = await getCurrentUser();
+  if (!user) redirect('/login');
+
+  const status = normalizeStatus(searchParams?.status);
+  const displayName = getDisplayName(user);
+
+  // Busca tasks do usuário (try/catch para tolerar falha de DB nesta demo)
+  // Lista completa de tarefas do usuário autenticado.
+  let tasks: { id: number; title: string; completed: boolean; createdAt: Date; userId: number | null }[] = [];
+  try {
+    tasks = await prisma.task.findMany({
+      where: { userId: user.id },
+      orderBy: { createdAt: 'desc' }
+    });
+  } catch {
+    // falha silenciosa
+  }
+
+  // Pré-calcula coleções / contagens para evitar recalcular em cada render.
+  const pendingTasks = tasks.filter(t => !t.completed);
+  const doneTasks = tasks.filter(t => t.completed);
+  const filtered = status === 'pending' ? pendingTasks : status === 'done' ? doneTasks : tasks;
+
   return (
-    <div className="font-sans grid grid-rows-[20px_1fr_20px] items-center justify-items-center min-h-screen p-8 pb-20 gap-16 sm:p-20">
-      <main className="flex flex-col gap-[32px] row-start-2 items-center sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={180}
-          height={38}
-          priority
-        />
-        <ol className="font-mono list-inside list-decimal text-sm/6 text-center sm:text-left">
-          <li className="mb-2 tracking-[-.01em]">
-            Get started by editing{" "}
-            <code className="bg-black/[.05] dark:bg-white/[.06] font-mono font-semibold px-1 py-0.5 rounded">
-              src/app/page.tsx
-            </code>
-            .
-          </li>
-          <li className="tracking-[-.01em]">
-            Save and see your changes instantly.
-          </li>
-        </ol>
-
-        <div className="flex gap-4 items-center flex-col sm:flex-row">
-          <a
-            className="rounded-full border border-solid border-transparent transition-colors flex items-center justify-center bg-foreground text-background gap-2 hover:bg-[#383838] dark:hover:bg-[#ccc] font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 sm:w-auto"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
+    <main className="space-y-8 animate-fade-in-up">
+      {/* Header ---------------------------------------------------- */}
+      <header className="space-y-3">
+        <div className="flex items-center justify-between gap-4 flex-wrap">
+          <h1 className="text-4xl font-bold tracking-tight bg-gradient-to-r from-blue-300 via-cyan-200 to-indigo-300 bg-clip-text text-transparent drop-shadow">
+            To-Do List
+          </h1>
+          <form
+            action={async () => {
+              'use server';
+              await logout();
+              redirect('/login');
+            }}
           >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={20}
-              height={20}
-            />
-            Deploy now
-          </a>
-          <a
-            className="rounded-full border border-solid border-black/[.08] dark:border-white/[.145] transition-colors flex items-center justify-center hover:bg-[#f2f2f2] dark:hover:bg-[#1a1a1a] hover:border-transparent font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 w-full sm:w-auto md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Read our docs
-          </a>
+            <button className="text-xs px-3 py-1 rounded border border-white/20 hover:bg-white/10">Sair</button>
+          </form>
         </div>
-      </main>
-      <footer className="row-start-3 flex gap-[24px] flex-wrap items-center justify-center">
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
+        
+        <p className="text-sm text-neutral-200/80 max-w-prose">
+          Olá {displayName}. Organize, acompanhe e conclua suas tarefas.
+        </p>
+      </header>
+
+      {/* Filtros ---------------------------------------------------- */}
+      <StatusFilters
+        current={status}
+        counts={{ all: tasks.length, pending: pendingTasks.length, done: doneTasks.length }}
+      />
+
+      {/* Form de criação ------------------------------------------- */}
+  {/* Formulário para criação de novas tarefas (usa Server Action createTask) */}
+  <form action={createTask} className="flex gap-2 card-surface p-4 shadow-sm">
+        <input
+          name="title"
+          placeholder="Adicionar nova tarefa..."
+          className="input-base flex-1 h-14 text-base px-5"
+          required
+          maxLength={140}
+        />
+        <button
+          type="submit"
+          className="btn-primary px-7 h-14 text-base font-bold shadow-lg hover:scale-105 hover:bg-gradient-to-r hover:from-blue-500 hover:to-cyan-400 transition-transform duration-150"
         >
-          <Image
-            aria-hidden
-            src="/file.svg"
-            alt="File icon"
-            width={16}
-            height={16}
+          <span className="inline-block mr-2">➕</span>
+          Adicionar
+        </button>
+      </form>
+
+      {/* Listas conforme filtro ------------------------------------ */}
+  {/* Se um filtro específico estiver ativo (pending/done) mostra apenas uma seção */}
+  {status !== 'all' && (
+        <TaskSection
+          title={status === 'done' ? 'Tarefas concluídas' : 'Tarefas pendentes'}
+          icon={status === 'done' ? '✅' : '⏳'}
+          tasks={filtered as any}
+          emptyMessage={
+            tasks.length === 0
+              ? 'Nenhuma tarefa ainda.'
+              : status === 'pending'
+              ? 'Nenhuma tarefa pendente.'
+              : 'Nenhuma tarefa concluída.'
+          }
+        />
+      )}
+
+  {/* Quando status=all renderiza duas seções independentes */}
+  {status === 'all' && (
+        <div className="space-y-8">
+          <TaskSection
+            title="Pendentes"
+            icon="⏳"
+            tasks={pendingTasks as any}
+            emptyMessage="Nenhuma tarefa pendente."
           />
-          Learn
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/window.svg"
-            alt="Window icon"
-            width={16}
-            height={16}
+          <TaskSection
+            title="Concluídas"
+            icon="✅"
+            tasks={doneTasks as any}
+            emptyMessage="Nenhuma tarefa concluída."
           />
-          Examples
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/globe.svg"
-            alt="Globe icon"
-            width={16}
-            height={16}
-          />
-          Go to nextjs.org →
-        </a>
+        </div>
+      )}
+
+      {/* Footer ----------------------------------------------------- */}
+      <footer className="mt-12 relative overflow-hidden rounded-xl border border-white/10 bg-gradient-to-br from-neutral-900/60 via-neutral-900/30 to-blue-900/20 p-6 backdrop-blur shadow-inner">
+        <div className="absolute inset-0 pointer-events-none select-none [mask-image:radial-gradient(circle_at_30%_20%,rgba(255,255,255,0.4),transparent_70%)]" />
+        <div className="relative flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+          <div className="space-y-1">
+            <p className="text-sm font-medium tracking-tight text-blue-200/90">Feito com foco em clareza e UX</p>
+            <p className="text-[11px] text-neutral-400">
+              Iraquian Rodrigues © {new Date().getFullYear()} — Código, design e arquitetura.
+            </p>
+          </div>
+
+          {/* Contadores removidos conforme solicitação: mantido footer mais minimalista */}
+
+          <nav className="flex gap-4 text-[11px] text-neutral-400">
+           
+            {/* Links externos para perfis públicos */}
+            <a
+              href="https://github.com/IraquianRodrigues"
+              target="_blank"
+              className="hover:text-blue-300 transition"
+              rel="noreferrer"
+            >
+              GitHub
+            </a>
+            <a
+              href="https://www.linkedin.com/in/iraquiamrodrigues"
+              target="_blank"
+              className="hover:text-blue-300 transition"
+              rel="noreferrer"
+            >
+              LinkedIn
+            </a>
+          </nav>
+        </div>
       </footer>
-    </div>
+    </main>
   );
 }
